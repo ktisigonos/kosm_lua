@@ -198,7 +198,8 @@ return {
 }
 ```
 
-A field's type is `kosm.boolean`, `kosm.integer`, `kosm.float` or `kosm.text` called with its
+A field's type is `kosm.boolean`, `kosm.integer`, `kosm.float`, `kosm.text` or
+`kosm.enum({ "dark", "light" })` (one of those names, read as its text) called with its
 default, `kosm.optional(type)` (null by default), `kosm.list(type)` (empty by default), or any
 Zig type by name (`kosm.Color`, `kosm_cursor.App`). The `---` comment above a field documents it.
 `from(theme)` returns a table of the fields it sets, `apply(self, output)` writes files through the
@@ -427,6 +428,18 @@ return {
         return { official = kosm_base.fromTheme(my_frost.look(), theme, "all") }
     end),
 }
+```
+
+A `host` field holding an enum is filled from the machine's hostname unless `--host` gives one,
+so one kosmos can differ per machine; a hostname none of its names is an error:
+
+```lua
+local Params = {
+    --- The machine kosm runs on, from its hostname.
+    host = kosm.enum({ "nous", "synekdemos" })("nous"),
+}
+-- in kosm.takes(Params, function(params) ... end):
+-- focus_fit_method = params.host == "synekdemos" and "center" or "clamped_center"
 ```
 
 `kosm.default(T, table)` gives a field of a Zig type its default as plain values (text, numbers,

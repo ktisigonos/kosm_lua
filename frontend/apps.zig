@@ -72,11 +72,22 @@ const prelude =
     \\    if default == nil then
     \\        error("kosm." .. self.kind .. "(...) takes the field's default; leave the parentheses out for none", 2)
     \\    end
-    \\    return setmetatable({ kind = self.kind, default = default }, type_metatable)
+    \\    return setmetatable({ kind = self.kind, names = self.names, default = default }, type_metatable)
     \\end
     \\for _, kind in ipairs({ "boolean", "integer", "float", "text" }) do
     \\    rawset(kosm, kind, setmetatable({ kind = kind }, type_metatable))
     \\end
+    \\rawset(kosm, "enum", function(names)
+    \\    if type(names) ~= "table" or #names == 0 then
+    \\        error("kosm.enum takes a list of names, then the field's default: kosm.enum({ \"nous\", \"synekdemos\" })(\"nous\")", 2)
+    \\    end
+    \\    for _, name in ipairs(names) do
+    \\        if type(name) ~= "string" then
+    \\            error("kosm.enum takes names as strings, not " .. type(name), 2)
+    \\        end
+    \\    end
+    \\    return setmetatable({ kind = "enum", names = names }, type_metatable)
+    \\end)
     \\for _, kind in ipairs({ "optional", "list" }) do
     \\    rawset(kosm, kind, function(child)
     \\        if not isType(child) then
@@ -676,7 +687,7 @@ const Reader = struct {
             if (reader.structAt(position)) |declared| return .{ .declared = declared };
         }
         if (!reader.hasMetatable(position, type_metatable))
-            return reader.failLine(line, "{s}.{s}: it is {s}, not a type; give kosm.boolean, kosm.integer, kosm.float or kosm.text (called with a default), kosm.optional(...), kosm.list(...) or a Zig type such as kosm.Color", .{ reader.shape.fields, name, Interpreter.describe(interpreter.kind(position)) });
+            return reader.failLine(line, "{s}.{s}: it is {s}, not a type; give kosm.boolean, kosm.integer, kosm.float, kosm.text or kosm.enum({{ ... }}) (called with a default), kosm.optional(...), kosm.list(...) or a Zig type such as kosm.Color", .{ reader.shape.fields, name, Interpreter.describe(interpreter.kind(position)) });
         interpreter.pushField(position, "kind");
         const kind = try reader.context.arena.dupe(u8, interpreter.string(-1).?);
         interpreter.pop(1);
@@ -715,9 +726,9 @@ const Reader = struct {
             }
             return .{ .optional = child };
         }
+        const scalar: Declaration.Type = if (std.mem.eql(u8, kind, "enum")) .{ .@"enum" = try reader.enumNames(position) } else if (std.mem.eql(u8, kind, "boolean")) .boolean else if (std.mem.eql(u8, kind, "integer")) .integer else if (std.mem.eql(u8, kind, "float")) .float else .text;
         interpreter.pushField(position, "default");
         defer interpreter.pop(1);
-        const scalar: Declaration.Type = if (std.mem.eql(u8, kind, "boolean")) .boolean else if (std.mem.eql(u8, kind, "integer")) .integer else if (std.mem.eql(u8, kind, "float")) .float else .text;
         default.* = switch (interpreter.kind(-1)) {
             .nil => null,
             .boolean => .{ .value = .{ .boolean = interpreter.boolean(-1) } },
@@ -727,6 +738,21 @@ const Reader = struct {
             else => |given| return reader.failLine(line, "{s}.{s}: a default is a boolean, number or string, not {s}", .{ reader.shape.fields, name, Interpreter.describe(given) }),
         };
         return scalar;
+    }
+
+    /// The names of the `kosm.enum` at `position`, which the prelude checked are strings.
+    fn enumNames(reader: *Reader, position: c_int) Error![]const []const u8 {
+        const interpreter = reader.interpreter;
+        interpreter.pushField(position, "names");
+        defer interpreter.pop(1);
+        const names_position = interpreter.absolute(-1);
+        const names = try reader.context.arena.alloc([]const u8, @intCast(c.lua_rawlen(interpreter.state, names_position)));
+        for (names, 1..) |*name, name_position| {
+            interpreter.pushItem(names_position, @intCast(name_position));
+            defer interpreter.pop(1);
+            name.* = try reader.context.arena.dupe(u8, interpreter.string(-1).?);
+        }
+        return names;
     }
 
     /// The plain value at `index`, a default field `name` gives: a table by its keys in order of
@@ -863,6 +889,8 @@ test "an app's fields come in the order written, with their types, defaults and 
         \\        gradient = kosm.list(kosm.Color),
         \\        cursor = kosm_cursor.App,
         \\        autosens = kosm.optional(kosm.boolean(true)),
+        \\        host = kosm.enum({ "nous", "synekdemos" })("synekdemos"),
+        \\        mode = kosm.optional(kosm.enum({ "dark", "light" })),
         \\    },
         \\    from = function(theme) return {} end,
         \\    apply = function(self, output) end,
@@ -873,7 +901,7 @@ test "an app's fields come in the order written, with their types, defaults and 
     try testing.expectEqualStrings("from", declaration.functions[0]);
     try testing.expectEqualStrings("apply", declaration.functions[1]);
     const fields = declaration.fields;
-    try testing.expectEqual(6, fields.len);
+    try testing.expectEqual(8, fields.len);
     try testing.expectEqualStrings("bars", fields[0].name);
     try testing.expectEqualStrings("How many bars; 0 fills the terminal.", fields[0].doc.?);
     try testing.expectEqual(.integer, fields[0].type);
@@ -887,6 +915,11 @@ test "an app's fields come in the order written, with their types, defaults and 
     try testing.expectEqualStrings("kosm_cursor.App", fields[4].type.zig);
     try testing.expectEqual(.boolean, fields[5].type.optional.*);
     try testing.expectEqual(true, fields[5].default.?.value.boolean);
+    try testing.expectEqual(2, fields[6].type.@"enum".len);
+    try testing.expectEqualStrings("synekdemos", fields[6].type.@"enum"[1]);
+    try testing.expectEqualStrings("synekdemos", fields[6].default.?.value.string);
+    try testing.expectEqualStrings("light", fields[7].type.optional.@"enum"[1]);
+    try testing.expectEqual(null, fields[7].default);
 }
 
 test "the fields and functions of a modifier, palette style and family are read like an app's" {
@@ -953,7 +986,7 @@ test "a declaration kosm cannot read fails naming the script's line" {
         \\    },
         \\    apply = function(self, output) end,
         \\}
-    , "apps/cava/root.lua:3: App.bars: it is an integer, not a type; give kosm.boolean, kosm.integer, kosm.float or kosm.text (called with a default), kosm.optional(...), kosm.list(...) or a Zig type such as kosm.Color");
+    , "apps/cava/root.lua:3: App.bars: it is an integer, not a type; give kosm.boolean, kosm.integer, kosm.float, kosm.text or kosm.enum({ ... }) (called with a default), kosm.optional(...), kosm.list(...) or a Zig type such as kosm.Color");
     try expectDeclareFailure(
         \\return {
         \\    App = {},
@@ -967,6 +1000,12 @@ test "a declaration kosm cannot read fails naming the script's line" {
     try expectDeclareFailure(
         \\return { App = { bars = kosm.optional(3) }, apply = function(self, output) end }
     , "apps/cava/root.lua:1: kosm.optional takes a type, as kosm.integer or kosm_cursor.App");
+    try expectDeclareFailure(
+        \\return { App = { host = kosm.enum({})("nous") }, apply = function(self, output) end }
+    , "apps/cava/root.lua:1: kosm.enum takes a list of names, then the field's default: kosm.enum({ \"nous\", \"synekdemos\" })(\"nous\")");
+    try expectDeclareFailure(
+        \\return { App = { host = kosm.enum({ "nous", 3 })("nous") }, apply = function(self, output) end }
+    , "apps/cava/root.lua:1: kosm.enum takes names as strings, not number");
 }
 
 fn testCall(arena: std.mem.Allocator, path: []const u8, source: []const u8, function: []const u8) !Loose {

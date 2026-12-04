@@ -153,7 +153,7 @@ const base_library =
     \\---Clears an optional field: `waybar = { spacing = kosm.null }`.
     \\---@class kosm.null
     \\
-    \\---The type of a field of an app written in Lua. Call a boolean, integer, float or text one
+    \\---The type of a field of an app written in Lua. Call a boolean, integer, float, text or enum one
     \\---with the field's default: `bars = kosm.integer(0)`.
     \\---@class kosm.type
     \\---@overload fun(default: boolean|number|string): kosm.type
@@ -212,6 +212,7 @@ fn writeGlobals(writer: *std.Io.Writer, completion: Completion) std.Io.Writer.Er
         \\---@field integer kosm.type An app's field holding a whole number: `kosm.integer(0)`.
         \\---@field float kosm.type An app's field holding a number: `kosm.float(1.5)`.
         \\---@field text kosm.type An app's field holding a string: `kosm.text("bars")`.
+        \\---@field enum fun(names: string[]): kosm.type A field holding one of `names`, read as its name: `kosm.enum({{ "dark", "light" }})("dark")`. A kosmos' `Params` field `host` of one is filled from the machine's hostname.
         \\---@field optional fun(child: kosm.type|table): kosm.type An app's field that may be null, its default: `kosm.optional(kosm.Color)`.
         \\---@field list fun(item: kosm.type|table): kosm.type An app's field holding a list, empty by default: `kosm.list(kosm.Color)`.
         \\---@field value fun(type: any, build: fun(): any): kosm.export A value a package's root script exports, of a Zig type, built by `build` whenever it is used: `look = kosm.value(kosm_base.Look, function() ... end)`, or the package's kosmos: `kosmos = kosm.value(Base, function() ... end)`.
